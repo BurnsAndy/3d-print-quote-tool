@@ -80,7 +80,7 @@ function applyTheme(){
 }
 applyTheme();
 deviceTheme.addEventListener('change',applyTheme);
-</script></head><body><div class="app"><header class="mast"><div class="brand"><svg viewBox="0 0 40 40" fill="none" stroke="currentColor" stroke-width="2.4"><path d="m3 14 17-9 17 9-17 9zM3 20l17 9 17-9M3 26l17 9 17-9"/></svg>Platework</div><nav aria-label="Workspace"><button data-nav="editor">Quote editor</button><button data-nav="quotes">Saved quotes</button><button data-nav="queue">Print queue</button><button data-nav="materials">Materials</button><button data-nav="printers">Printers</button></nav><div class="mast-tools"><span class="status" id="saveState" aria-live="polite"></span><label class="theme-control">Theme<select id="theme"><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option></select></label></div></header><div class="shell"><span id="crumb" hidden></span><main id="main"></main></div></div><dialog id="dialog"></dialog><input hidden type="file" id="files" multiple accept=".stl"><input hidden type="file" id="importer" accept=".json,.platework"><div class="toast" id="toast" role="status"></div><div class="print" id="print"></div><script>
+</script></head><body><div class="app"><header class="mast"><div class="brand"><svg viewBox="0 0 40 40" fill="none" stroke="currentColor" stroke-width="2.4"><path d="m3 14 17-9 17 9-17 9zM3 20l17 9 17-9M3 26l17 9 17-9"/></svg>Platework</div><nav aria-label="Workspace"><button data-nav="editor">Quote editor</button><button data-nav="quotes">Saved quotes</button><button data-nav="queue">Print queue</button><button data-nav="materials">Materials</button><button data-nav="printers">Printers</button></nav><div class="mast-tools"><span class="status" id="saveState" aria-live="polite"></span><label class="theme-control">Theme<select id="theme"><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option></select></label></div></header><div class="shell"><span id="crumb" hidden></span><main id="main"></main></div></div><dialog id="dialog"></dialog><input hidden type="file" id="files" multiple accept=".stl"><input hidden type="file" id="workspaceFile" accept=".json"><input hidden type="file" id="importer" accept=".json,.platework"><div class="toast" id="toast" role="status"></div><div class="print" id="print"></div><script>
 
 const id=()=>crypto.randomUUID?.()||('p'+Date.now().toString(36)+Math.random().toString(36).slice(2));
 const clone=x=>structuredClone(x);
@@ -150,11 +150,11 @@ function profiles(list,current){return [[current.id,current.name],...list.filter
 function say(msg){$('#toast').textContent=msg;clearTimeout(timer);timer=setTimeout(()=>$('#toast').textContent='',4500)}
 function request(r){return new Promise((res,rej)=>{r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)})}
 async function init(){const r=indexedDB.open('platework-v1',1);r.onupgradeneeded=()=>{for(const name of ['quotes','settings','index'])r.result.createObjectStore(name)};db=await request(r);
- const tx=db.transaction(['settings','index']);const [l,items,last]=await Promise.all([request(tx.objectStore('settings').get('library')),request(tx.objectStore('index').getAll()),request(tx.objectStore('settings').get('last'))]);
+ const tx=db.transaction(['settings','index']);const [l,items,last,generation]=await Promise.all([request(tx.objectStore('settings').get('library')),request(tx.objectStore('index').getAll()),request(tx.objectStore('settings').get('last')),request(tx.objectStore('settings').get('workspaceGeneration'))]);workspaceGeneration=generation||'';
  lib=l||lib;history=items;if(last)q=await readQuote(last);q??=newQuote(lib);render();$('#saveState').textContent='Saved on this device'}
 function readQuote(k){return request(db.transaction('quotes').objectStore('quotes').get(k))}
 function save(){if(!q.finalizedAt)q.updated=today();const entry=quoteEntry(q);history=[entry,...history.filter(h=>h.id!==q.id)];
- const serial=++saveSerial;$('#saveState').textContent='Saving…';try{if(!db)throw Error();const tx=db.transaction(['quotes','settings','index'],'readwrite');const snapshot=clone(q),index=tx.objectStore('index');const prior=index.get(snapshot.id);prior.onsuccess=()=>{if(prior.result?.finalizedAt&&!snapshot.finalizedAt){say('This quote was finalized in another tab. Duplicate it to make changes.');return}tx.objectStore('quotes').put(snapshot,snapshot.id);index.put(entry,snapshot.id)};tx.objectStore('settings').put(lib,'library');tx.objectStore('settings').put(q.id,'last');tx.oncomplete=()=>{if(serial===saveSerial)$('#saveState').textContent='Saved on this device'};tx.onerror=tx.onabort=()=>{if(serial===saveSerial)$('#saveState').textContent='Save failed · export a copy'}}catch{$('#saveState').textContent='Local save unavailable · export a copy'}}
+ const serial=++saveSerial;$('#saveState').textContent='Saving…';try{if(!db)throw Error();const tx=workspaceWrite(['quotes','settings','index']);const snapshot=clone(q),index=tx.objectStore('index');const prior=index.get(snapshot.id);prior.onsuccess=()=>{if(prior.result?.finalizedAt&&!snapshot.finalizedAt){say('This quote was finalized in another tab. Duplicate it to make changes.');return}tx.objectStore('quotes').put(snapshot,snapshot.id);index.put(entry,snapshot.id)};tx.objectStore('settings').put(lib,'library');tx.objectStore('settings').put(q.id,'last');tx.oncomplete=()=>{if(serial===saveSerial)$('#saveState').textContent='Saved on this device'};tx.onerror=tx.onabort=()=>{if(serial===saveSerial)$('#saveState').textContent='Save failed · export a copy'}}catch{$('#saveState').textContent='Local save unavailable · export a copy'}}
 const queueStates=['Queued','Printing','Completed','Cancelled'];
 const priorities=['High','Normal','Low'];
 let queueView='Active',queuePrinter='';
@@ -167,7 +167,7 @@ async function finalizeQuote(){
  if(!db)throw Error('Local storage is required to use the print queue.');
  const plates=q.plates.filter(p=>p.parts.length);
  if(!plates.length)throw Error('Add a model before finalizing a quote.');
- const tx=db.transaction(['settings','index','quotes'],'readwrite'),done=committed(tx);
+ const tx=workspaceWrite(['settings','index','quotes']),done=committed(tx);
  const settings=tx.objectStore('settings'),index=tx.objectStore('index');
  const [existing,jobs]=await Promise.all([request(index.get(q.id)),request(settings.get('printQueue'))]);
  if(existing?.finalizedAt){await done;q=await readQuote(q.id)}
@@ -188,7 +188,7 @@ async function finalizeQuote(){
 async function updateJob(jobId,key,value){
  const allowed=key==='status'?queueStates:key==='priority'?priorities:[];
  if(!allowed.includes(value))return;
- const tx=db.transaction('settings','readwrite'),done=committed(tx),store=tx.objectStore('settings');
+ const tx=workspaceWrite('settings'),done=committed(tx),store=tx.objectStore('settings');
  const jobs=await request(store.get('printQueue'))||[],job=jobs.find(j=>j.id===jobId);
  if(job){job[key]=value;job.updated=today();store.put(jobs,'printQueue')}
  await done;if(page==='queue')render()
@@ -243,7 +243,130 @@ return parts}
 function plateFigures(p){const v=calcPlate(p,q),f=p.printer.process==='FDM';
  const metric=(k,label,unit,rough)=>'<div class="metric"><small>'+label+'</small><strong>'+fmt(v[k])+' '+unit+'</strong>'+badge(p[k+'Review']?'Needs review':p[k]===null?'Ballpark':'Slicer')+field('Slicer override ('+unit+')',k,p[k],'number','placeholder="'+fmt(rough)+' est."')+(p[k+'Review']?button('Confirm reviewed',k+'ok','mini'):'')+'</div>';
  return '<div class="fields sectiongap">'+select('Printer','printer',profiles(lib.printers,p.printer),p.printer.id)+select('Material','material',profiles(lib.materials,p.material),p.material.id)+'</div>'+button('Apply latest library settings','refreshProfiles','mini')+'<div class="metrics">'+metric('usage','Material usage',v.unit,v.estimated)+metric('minutes','Print time','min',v.roughTime)+'</div><p class="help">Clear an override to use the geometry estimate.</p><details><summary>Plate assumptions &amp; labor</summary><div class="fields sectiongap">'+field('Post-processing (min / plate)','labor',p.labor)+field('Supports / waste (%)','support',p.support)+field('Wall thickness (mm)','wall',p.wall)+(f?field('Infill (%)','fill',p.fill):check('Hollow model','hollow',p.hollow))+'</div><small>Estimated hands-on time: '+fmt(v.labor)+' min. Quantities on this plate assume one printer run.</small></details><details><summary>Actuals after printing</summary><div class="fields sectiongap">'+field('Material used ('+v.unit+')','actualUsage',p.actualUsage)+field('Print time (min)','actualMinutes',p.actualMinutes)+field('Hands-on time (min)','actualLabor',p.actualLabor)+'</div></details>'}
-function quoteList(){main.innerHTML='<div class="hero"><h1>Saved quotes</h1><div class="actions">'+button('Import quote','import')+button('+ New quote','new','primary')+'</div></div><section class="card">'+field('Search by person or project','search',search,'search')+'<div id="records"></div></section>';records()}
+let workspaceGeneration = '';
+function workspaceWrite(stores) {
+  const tx = db.transaction(stores, 'readwrite');
+  const generation = tx.objectStore('settings').get('workspaceGeneration');
+  generation.onsuccess = () => {
+    if ((generation.result || '') !== workspaceGeneration) {
+      tx.abort();
+      location.reload();
+    }
+  };
+  return tx;
+}
+
+async function workspaceBackup() {
+  if (!db) throw Error('Local storage is unavailable. Open the workspace you want to back up.');
+  const tx = db.transaction(['quotes','settings']);
+  const settings = tx.objectStore('settings');
+  const [quotes,library,jobs,last] = await Promise.all([
+    request(tx.objectStore('quotes').getAll()), request(settings.get('library')),
+    request(settings.get('printQueue')), request(settings.get('last'))
+  ]);
+  // Geometry is derived from the original STL and rebuilt during restore.
+  for (const quote of quotes) {
+    for (const [key,asset] of Object.entries(quote.assets)) {
+      quote.assets[key] = {name:asset.name,data:asset.data};
+    }
+  }
+  return {
+    format:'platework-workspace',version:1,created:today(),quotes,
+    library:library || clone(defaults),jobs:jobs || [],last:last || null,
+    preferences:{theme:themePreference,pdfStyle:readPreference('pdfStyle','ink')}
+  };
+}
+
+async function downloadWorkspace() {
+  const backup = await workspaceBackup();
+  const url = URL.createObjectURL(new Blob([JSON.stringify(backup)],{type:'application/json'}));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = 'Platework-workspace-' + backup.created.replace(/[:.]/g,'-') + '.json';
+  link.click();
+  setTimeout(()=>URL.revokeObjectURL(url),30000);
+}
+
+async function prepareRestore(file) {
+  if (!db) throw Error('Local storage is unavailable on this device.');
+  const backup = JSON.parse(await file.text());
+  if (backup?.format !== 'platework-workspace' || backup.version !== 1) {
+    throw Error('Choose a Platework workspace backup. For an individual quote, use Import quote.');
+  }
+  const requireValid = condition => { if (!condition) throw Error('Incomplete or invalid workspace backup.'); };
+  const unique = list => Array.isArray(list) && list.every(item=>uid(item?.id)) &&
+    new Set(list.map(item=>item.id)).size === list.length;
+  const {quotes,library,jobs,preferences,last} = backup;
+  requireValid(unique(quotes) && unique(jobs) && library?.rates &&
+    Object.keys(defaults.rates).every(key=>validNum(library.rates[key])));
+  for (const kind of ['materials','printers']) {
+    const list = library[kind];
+    requireValid(unique(list) && ['FDM','Resin'].every(process=>list.some(item=>item.process===process)) &&
+      list.every(profile=>validProfile(profile,kind==='printers')));
+  }
+  requireValid(['system','dark','light'].includes(preferences?.theme) &&
+    ['ink','branded'].includes(preferences.pdfStyle));
+  const byId = new Map(quotes.map(quote=>[quote.id,quote]));
+  requireValid(last===null || byId.has(last));
+  for (const quote of quotes) {
+    validate(quote);
+    requireValid(!quote.finalizedAt || typeof quote.finalizedAt==='string');
+  }
+  for (const job of jobs) {
+    const owner = byId.get(job.quoteId);
+    requireValid(owner?.finalizedAt && Number.isInteger(job.plate) && owner.plates[job.plate-1]?.parts.length &&
+      queueStates.includes(job.status) && priorities.includes(job.priority) && validNum(job.minutes) &&
+      ['project','person','printer','printerId','material','created'].every(k=>typeof job[k]==='string') &&
+      Array.isArray(job.parts) && job.parts.every(v=>typeof v==='string'));
+  }
+  for (const quote of quotes) {
+    for (const asset of Object.values(quote.assets)) Object.assign(asset,await mesh(unpack(asset.data)));
+  }
+  return backup;
+}
+
+async function replaceWorkspace(backup) {
+  const entries = backup.quotes.map(quoteEntry);
+  const nextGeneration = id();
+  const tx = workspaceWrite(['quotes','settings','index']);
+  const done = committed(tx);
+  try {
+    const quotes = tx.objectStore('quotes'), index = tx.objectStore('index'), settings = tx.objectStore('settings');
+    quotes.clear(); index.clear(); settings.clear();
+    for (const quote of backup.quotes) quotes.put(quote,quote.id);
+    for (const entry of entries) index.put(entry,entry.id);
+    settings.put(backup.library,'library');
+    settings.put(backup.jobs,'printQueue');
+    settings.put(backup.last,'last');
+    settings.put(nextGeneration,'workspaceGeneration');
+  } catch(error) {
+    tx.abort();
+    await done.catch(()=>{});
+    throw error;
+  }
+  await done;
+  workspaceGeneration = nextGeneration;
+  lib=backup.library;history=entries;q=backup.quotes.find(v=>v.id===backup.last) || newQuote(lib);
+  themePreference=backup.preferences.theme;
+  storePreference('theme',themePreference);storePreference('pdfStyle',backup.preferences.pdfStyle);
+  themeSelect.value=themePreference;applyTheme();
+  search='';selected='';queueView='Active';queuePrinter='';page='quotes';
+  render();$('#saveState').textContent='Saved on this device';say('Workspace restored');
+}
+
+async function reviewBackup(file) {
+  if (!file) return;
+  await locked(async()=>{
+    const backup = await prepareRestore(file);
+    const counts = [backup.quotes.length+' quotes',backup.library.materials.length+' materials',
+      backup.library.printers.length+' printers',backup.jobs.length+' print jobs'];
+    modal('Restore workspace?', '<p class="sectiongap">'+counts.join(' · ')+'</p>'+
+      '<p class="help">Restoring replaces all quotes, libraries, rates, preferences and print jobs on this device with the contents of this backup.</p>',
+      ()=>locked(()=>replaceWorkspace(backup)), 'Replace workspace');
+  });
+}
+
+function quoteList(){main.innerHTML='<div class="hero"><h1>Saved quotes</h1><div class="actions">'+button('Import quote','import')+button('+ New quote','new','primary')+'</div></div><section class="card">'+field('Search by person or project','search',search,'search')+'<div id="records"></div></section><section class="sheet sectiongap"><h2>Workspace backup</h2><p class="help">Move all saved quotes, STLs, libraries, rates and print jobs together.</p><div class="actions">'+button('Download backup','backupWorkspace')+button('Restore backup','restoreWorkspace')+'</div></section>';records()}
 function records(){const items=history.filter(h=>(h.person+' '+h.name).toLowerCase().includes(search.toLowerCase())).sort((a,b)=>b.updated.localeCompare(a.updated));$('#records').innerHTML=items.map(h=>'<div class="record row"><div><strong>'+esc(h.name)+'</strong><div class="muted">'+(h.finalizedAt?'Finalized · ':'')+esc(h.person||'Unassigned')+' · '+new Date(h.updated).toLocaleDateString()+' · '+money(h.total)+'</div></div><div class="actions">'+button('Open','open','mini','data-id="'+esc(h.id)+'"')+button('Duplicate','duplicate','mini','data-id="'+esc(h.id)+'"')+'</div></div>').join('')||'<p class="help">No matching quotes.</p>'}
 function library(){
  const printer=page==='printers',label=printer?'printer':'material';
@@ -292,6 +415,8 @@ function printQuote(layout=readPreference('pdfStyle','ink')){if(!q.plates.some(p
 function renderPrintSheet(layout){$('#print').dataset.layout=layout==='branded'?'branded':'ink';const t=totals(q);$('#print').innerHTML='<p>PLATEWORK / PRINT QUOTE</p><h1>'+esc(q.name)+'</h1><p>'+esc(q.person)+' · '+new Date(q.updated).toLocaleDateString()+'</p><table><thead><tr><th>Model</th><th>Material</th><th>Qty</th></tr></thead><tbody>'+q.plates.flatMap(p=>p.parts.map(part=>'<tr><td>'+esc(modelName(part,q.assets[part.asset]))+'</td><td>'+esc(p.material.name)+'</td><td>'+part.qty+'</td></tr>')).join('')+'</tbody></table><p class="total">Quoted total (USD) &nbsp; '+money(t.total)+'</p>'}
 async function action(b){const a=b.dataset.act,k=b.dataset.id,p=current(),index=Number(b.closest('[data-part]')?.dataset.part);
  switch(a){
+ case 'backupWorkspace':await locked(downloadWorkspace);break;
+ case 'restoreWorkspace':$('#workspaceFile').click();break;
  case 'finalize':await locked(async()=>{try{await finalizeQuote()}catch(e){throw Error('Could not finalize: '+e.message)}});break;
  case 'viewQueue':page='queue';render();break;
  case 'upload':$('#files').click();break;
@@ -331,6 +456,7 @@ function change(el){const k=el.dataset.key;if(!k||!main.contains(el))return;
  else{if(k==='fill'&&v>100){say('Infill must be between 0 and 100%');render();return}p[k]=v;if(['wall','fill','support','hollow'].includes(k))invalidate(p)}
  save();const opened=[...main.querySelectorAll('details')].map(d=>d.open);render();main.querySelectorAll('details').forEach((d,i)=>d.open=!!opened[i])}
 main.addEventListener('change',e=>change(e.target));main.addEventListener('input',e=>{if(e.target.dataset.key==='search'){search=e.target.value;records()}});
+$('#workspaceFile').onchange=e=>{const file=e.target.files[0];e.target.value='';reviewBackup(file)};
 $('#files').onchange=e=>{addFiles([...e.target.files]);e.target.value=''};$('#importer').onchange=e=>{importFile(e.target.files[0]);e.target.value=''};
 const themeSelect=document.getElementById('theme');
 themeSelect.value=themePreference;

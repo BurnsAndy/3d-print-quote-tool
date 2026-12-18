@@ -1,5 +1,5 @@
 const files = ['./index.html', './manifest.webmanifest', './icon-192.png', './icon-512.png'];
-const cacheName = 'platework-public-v1:' + self.registration.scope;
+const cacheName = 'platework-public-v2:' + self.registration.scope;
 
 self.addEventListener('install', event => {
   event.waitUntil((async () => {
@@ -11,11 +11,12 @@ self.addEventListener('install', event => {
 
 self.addEventListener('activate', event => {
   event.waitUntil((async () => {
-    const previous = 'platework-sealed-7c78c7c544de6f6a';
+    for (const previous of ['platework-public-v1:' + self.registration.scope, 'platework-sealed-7c78c7c544de6f6a']) {
     if (await caches.has(previous)) {
       const cache = await caches.open(previous);
       for (const file of files) await cache.delete(new URL(file, self.registration.scope));
       if (!(await cache.keys()).length) await caches.delete(previous);
+    }
     }
     await self.clients.claim();
   })());
@@ -33,3 +34,4 @@ self.addEventListener('fetch', event => {
     return (await cache.match(request)) || fetch(request);
   })());
 });
+
