@@ -95,21 +95,35 @@ function newPlate(printer,material){return {id:id(),printer:clone(printer),mater
 function invalidate(p){for(const k of ['usage','minutes'])if(p[k]!==null)p[k+'Review']=true}
 function calcPlate(p,q){
  const f=p.printer.process==='FDM',unit=f?'g':'mL';
+ const perCopyUsage=[];
  let estimated=0,height=0;
  for(const part of p.parts){const a=q.assets[part.asset],s=part.scale;
  const v=a.volume*s**3, shell=Math.min(v,a.area*s*s*p.wall);
  const solid=f?shell+(v-shell)*p.fill/100:p.hollow?shell:v;
- estimated+=solid/1000*(f?p.material.density:1)*(1+p.support/100)*part.qty;
+ const oneCopy=solid/1000*(f?p.material.density:1)*(1+p.support/100);
+ perCopyUsage.push(oneCopy);estimated+=oneCopy*part.qty;
  height=Math.max(height,a.dims[2]*s)}
  const roughTime=p.parts.length?p.printer.setup+(f?estimated/p.printer.rate*60:Math.ceil(height/p.printer.layer)*p.printer.cycle/60):0;
  const usage=p.usage??estimated,minutes=p.minutes??roughTime;
  const labor=p.parts.length?p.labor*(q.heavy?q.rates.heavy:1):0;
- return {unit,estimated,roughTime,usage,minutes,labor,material:usage*p.material.price/p.material.size,electric:minutes/60*p.printer.watts/1000*q.rates.electricity,work:labor/60*q.rates.labor}
+ return {unit,estimated,perCopyUsage,roughTime,usage,minutes,labor,material:usage*p.material.price/p.material.size,electric:minutes/60*p.printer.watts/1000*q.rates.electricity,work:labor/60*q.rates.labor}
 }
-function totals(q){let material=0,electric=0,work=0,minutes=0,used=0,fields=0,review=false;
- for(const p of q.plates.filter(p=>p.parts.length)){const v=calcPlate(p,q);material+=v.material;electric+=v.electric;work+=v.work;minutes+=v.minutes;fields+=2;used+=Number(p.usage!==null)+Number(p.minutes!==null);review||=p.usageReview||p.minutesReview}
+function usesFriendMinimum(q){
+ return q.friend && (!q.finalizedAt || q.friendMinimumPerCopy===1);
+}
+function pieceMinimumAdjustment(plate,values){
+ const copies=plate.parts.reduce((sum,part)=>sum+part.qty,0);
+ const powerPerCopy=values.electric/copies;
+ return plate.parts.reduce((sum,part,i)=>{
+   const share=values.estimated>0 ? values.perCopyUsage[i]/values.estimated : 1/copies;
+   const cost=values.material*share+powerPerCopy;
+   return sum+part.qty*Math.max(0,1-cost);
+ },0);
+}
+function totals(q){let minimumAdjustment=0,material=0,electric=0,work=0,minutes=0,used=0,fields=0,review=false;
+ for(const p of q.plates.filter(p=>p.parts.length)){const v=calcPlate(p,q);if(usesFriendMinimum(q))minimumAdjustment+=pieceMinimumAdjustment(p,v);material+=v.material;electric+=v.electric;work+=v.work;minutes+=v.minutes;fields+=2;used+=Number(p.usage!==null)+Number(p.minutes!==null);review||=p.usageReview||p.minutesReview}
  if(q.friend)work=0;const subtotal=material+electric+work,markup=q.friend?0:subtotal*q.rates.markup/100;
- return {material,electric,work,minutes,markup,total:subtotal+markup,source:review?'Needs review':!used?'Ballpark':used===fields?'Slicer-based':'Mixed sources'}}
+ return {material,electric,work,minutes,markup,minimumAdjustment,total:subtotal+markup+minimumAdjustment,source:review?'Needs review':!used?'Ballpark':used===fields?'Slicer-based':'Mixed sources'}}
 function analyze(buffer){
  const view=new DataView(buffer),len=buffer.byteLength,count=len>=84?view.getUint32(80,true):0;
  const binary=count>0&&84+50*count===len;let tri=[],n=0,vol=0,area=0,min=[Infinity,Infinity,Infinity],max=[-Infinity,-Infinity,-Infinity],preview=[];
@@ -149,7 +163,14 @@ function select(label,key,list,val){return '<label class="field">'+label+'<selec
 function profiles(list,current){return [[current.id,current.name],...list.filter(a=>a.process===current.process&&a.id!==current.id).map(a=>[a.id,a.name])]}
 function say(msg){$('#toast').textContent=msg;clearTimeout(timer);timer=setTimeout(()=>$('#toast').textContent='',4500)}
 function request(r){return new Promise((res,rej)=>{r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)})}
-async function init(){const r=indexedDB.open('platework-v1',1);r.onupgradeneeded=()=>{for(const name of ['quotes','settings','index'])r.result.createObjectStore(name)};db=await request(r);
+async function init(){const r=indexedDB.open('platework-v1',2);r.onupgradeneeded=event=>{
+ if(event.oldVersion===0){for(const name of ['quotes','settings','index'])r.result.createObjectStore(name);return}
+ const cursor=r.transaction.objectStore('quotes').openCursor(), index=r.transaction.objectStore('index');
+ cursor.onsuccess=()=>{const row=cursor.result;if(!row)return;
+  if(row.value.friend&&!row.value.finalizedAt)index.put(quoteEntry(row.value),row.key);
+  row.continue();
+ }
+};r.onblocked=()=>{$('#saveState').textContent='Close other Platework tabs to update pricing'};db=await request(r);db.onversionchange=()=>{db.close();location.reload()};
  const tx=db.transaction(['settings','index']);const [l,items,last,generation]=await Promise.all([request(tx.objectStore('settings').get('library')),request(tx.objectStore('index').getAll()),request(tx.objectStore('settings').get('last')),request(tx.objectStore('settings').get('workspaceGeneration'))]);workspaceGeneration=generation||'';
  lib=l||lib;history=items;if(last)q=await readQuote(last);q??=newQuote(lib);render();$('#saveState').textContent='Saved on this device'}
 function readQuote(k){return request(db.transaction('quotes').objectStore('quotes').get(k))}
@@ -172,7 +193,7 @@ async function finalizeQuote(){
  const [existing,jobs]=await Promise.all([request(index.get(q.id)),request(settings.get('printQueue'))]);
  if(existing?.finalizedAt){await done;q=await readQuote(q.id)}
  else{
-  const snapshot={...q,finalizedAt:today()};snapshot.updated=snapshot.finalizedAt;
+  const snapshot={...q,friendMinimumPerCopy:1,finalizedAt:today()};snapshot.updated=snapshot.finalizedAt;
   const additions=plates.map(p=>({
    id:id(),quoteId:q.id,project:q.name,person:q.person,plate:q.plates.indexOf(p)+1,
    printer:p.printer.name,printerId:p.printer.id,material:p.material.name,
@@ -224,9 +245,9 @@ function render(){const titles={editor:'Quote editor',quotes:'Saved quotes',queu
 function editor(){
  const p=current(),t=totals(q);
  if(p)selected=p.id;
- const costs=[['Materials',t.material],['Electricity',t.electric],['Post-processing',t.work],['Markup',t.markup]];
+ const costs=[['Materials',t.material],['Electricity',t.electric],...(usesFriendMinimum(q)?[['Piece minimum adjustment',t.minimumAdjustment]]:[['Post-processing',t.work],['Markup',t.markup]])];
  const options=q.plates.map((plate,i)=>[plate.id,'Plate '+String(i+1).padStart(2,'0')+' · '+plate.printer.process]);
- const details='<section class="sheet"><h2>Quote details</h2><div class="fields sectiongap">'+field('Project name','name',q.name,'text')+field('Person','person',q.person,'text')+'</div>'+check('Heavy post-processing','heavy',q.heavy)+check('Friend discount','friend',q.friend)+(q.friend?'<p class="help">Charging materials and electricity only.</p>':'')+'<details><summary>Rates &amp; markup</summary><div class="fields sectiongap">'+rateFields(q.rates)+'</div>'+button('Use as defaults for new quotes','defaults','mini')+'</details></section>';
+ const details='<section class="sheet"><h2>Quote details</h2><div class="fields sectiongap">'+field('Project name','name',q.name,'text')+field('Person','person',q.person,'text')+'</div>'+check('Heavy post-processing','heavy',q.heavy)+check('Friend discount','friend',q.friend)+(q.friend?'<p class="help">'+(usesFriendMinimum(q)?'Materials and electricity, with a $1 minimum per copy.':'Materials and electricity only (finalized pricing).')+'</p>':'')+'<details><summary>Rates &amp; markup</summary><div class="fields sectiongap">'+rateFields(q.rates)+'</div>'+button('Use as defaults for new quotes','defaults','mini')+'</details></section>';
  main.innerHTML='<div class="hero"><div><p class="kicker">'+(q.finalizedAt?'Finalized quote':'Quote editor')+(q.person?' &nbsp;/&nbsp; '+esc(q.person):'')+'</p><h1 class="names">'+esc(q.name||'Untitled quote')+'</h1></div><div class="actions">'+button('Import quote','import')+button('Export editable ↗','export')+(q.finalizedAt?button('Print queue','viewQueue')+button('Duplicate as draft','duplicate','primary','data-id="'+esc(q.id)+'"'):button('Finalize &amp; queue','finalize','primary'))+'</div></div>'+
  '<section class="summary"><div class="amount"><small>Quote total</small><div class="money">'+money(t.total)+'</div>'+badge(t.source)+(q.plates.some(p=>p.parts.some(part=>part.samplePreset))?'<small class="sample-note">Includes ballpark samples</small>':'')+'</div><div class="costs">'+costs.map(([k,v])=>'<div><small>'+k+'</small><b>'+money(v)+'</b></div>').join('')+'</div><div class="run"><span>'+q.plates.length+' build plate'+(q.plates.length===1?'':'s')+' · '+duration(t.minutes)+'</span>'+button('Customer PDF ↗','pdf','mini')+'</div></section>'+
  '<div class="bench"><section class="model"><div class="head"><h2>Build plates</h2>'+button('+ Add plate','addplate','mini')+'</div><div class="canvasbox"><div class="viewLabel">'+(p?esc(p.printer.name)+' / '+esc(p.printer.process):'Empty build plate')+'</div><canvas aria-label="Isometric model preview. Drag horizontally to rotate."></canvas></div><div class="importrow"><button class="drop" data-act="upload">↑ Add STL files</button><button data-act="ballpark">+ Ballpark model</button></div>'+
