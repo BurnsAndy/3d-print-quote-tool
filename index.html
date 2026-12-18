@@ -228,8 +228,8 @@ function editor(){
  const options=q.plates.map((plate,i)=>[plate.id,'Plate '+String(i+1).padStart(2,'0')+' · '+plate.printer.process]);
  const details='<section class="sheet"><h2>Quote details</h2><div class="fields sectiongap">'+field('Project name','name',q.name,'text')+field('Person','person',q.person,'text')+'</div>'+check('Heavy post-processing','heavy',q.heavy)+check('Friend discount','friend',q.friend)+(q.friend?'<p class="help">Charging materials and electricity only.</p>':'')+'<details><summary>Rates &amp; markup</summary><div class="fields sectiongap">'+rateFields(q.rates)+'</div>'+button('Use as defaults for new quotes','defaults','mini')+'</details></section>';
  main.innerHTML='<div class="hero"><div><p class="kicker">'+(q.finalizedAt?'Finalized quote':'Quote editor')+(q.person?' &nbsp;/&nbsp; '+esc(q.person):'')+'</p><h1 class="names">'+esc(q.name||'Untitled quote')+'</h1></div><div class="actions">'+button('Import quote','import')+button('Export editable ↗','export')+(q.finalizedAt?button('Print queue','viewQueue')+button('Duplicate as draft','duplicate','primary','data-id="'+esc(q.id)+'"'):button('Finalize &amp; queue','finalize','primary'))+'</div></div>'+
- '<section class="summary"><div class="amount"><small>Quote total</small><div class="money">'+money(t.total)+'</div>'+badge(t.source)+'</div><div class="costs">'+costs.map(([k,v])=>'<div><small>'+k+'</small><b>'+money(v)+'</b></div>').join('')+'</div><div class="run"><span>'+q.plates.length+' build plate'+(q.plates.length===1?'':'s')+' · '+duration(t.minutes)+'</span>'+button('Customer PDF ↗','pdf','mini')+'</div></section>'+
- '<div class="bench"><section class="model"><div class="head"><h2>Build plates</h2>'+button('+ Add plate','addplate','mini')+'</div><div class="canvasbox"><div class="viewLabel">'+(p?esc(p.printer.name)+' / '+esc(p.printer.process):'Empty build plate')+'</div><canvas aria-label="Isometric model preview. Drag horizontally to rotate."></canvas></div><div class="importrow"><button class="drop" data-act="upload">↑ Add STL files</button><small>Drop STLs here · dimensions in mm</small></div>'+
+ '<section class="summary"><div class="amount"><small>Quote total</small><div class="money">'+money(t.total)+'</div>'+badge(t.source)+(q.plates.some(p=>p.parts.some(part=>part.samplePreset))?'<small class="sample-note">Includes ballpark samples</small>':'')+'</div><div class="costs">'+costs.map(([k,v])=>'<div><small>'+k+'</small><b>'+money(v)+'</b></div>').join('')+'</div><div class="run"><span>'+q.plates.length+' build plate'+(q.plates.length===1?'':'s')+' · '+duration(t.minutes)+'</span>'+button('Customer PDF ↗','pdf','mini')+'</div></section>'+
+ '<div class="bench"><section class="model"><div class="head"><h2>Build plates</h2>'+button('+ Add plate','addplate','mini')+'</div><div class="canvasbox"><div class="viewLabel">'+(p?esc(p.printer.name)+' / '+esc(p.printer.process):'Empty build plate')+'</div><canvas aria-label="Isometric model preview. Drag horizontally to rotate."></canvas></div><div class="importrow"><button class="drop" data-act="upload">↑ Add STL files</button><button data-act="ballpark">+ Ballpark model</button></div>'+
  (p?'<div class="platebar">'+select('Active plate','active',options,p.id)+button('Remove plate','removeplate','mini')+'</div>':'')+'</section>'+
  '<section class="sheet estimates"><h2>Plate estimates</h2>'+(p?plateFigures(p):'<p class="help">Add a plate or STL to estimate material and print time.</p>')+'</section></div>'+
  '<div class="bench lower"><section class="sheet"><h2>Models on plate</h2>'+(p?partRows(p):'')+(!p?.parts.length?'<p class="help">Imported models appear here.</p>':'')+'</section>'+details+'</div>';
@@ -238,7 +238,7 @@ function editor(){
  const drop=$('.model');drop.ondragover=e=>{e.preventDefault();drop.classList.add('over')};drop.ondragleave=()=>drop.classList.remove('over');drop.ondrop=e=>{e.preventDefault();drop.classList.remove('over');addFiles([...e.dataTransfer.files])}
 }
 function rateFields(r){return field('Electricity ($/kWh)','electricity',r.electricity)+field('Labor ($/hour)','laborRate',r.labor)+field('Markup (%)','markup',r.markup)+field('Heavy labor multiplier','heavyRate',r.heavy,'number','min="1"')}
-function partRows(p){ const parts=p.parts.map((part,i)=>{const a=q.assets[part.asset];return '<div class="part" data-part="'+i+'"><div class="row"><strong>'+esc(modelName(part,a))+'</strong>'+button('Remove','delpart','mini')+'</div><small>'+(part.displayName?esc(a.name)+' · ':'')+a.dims.map(x=>fmt(x*part.scale)).join(' × ')+' mm · '+fmt(a.triangles)+' triangles</small><div class="fields">'+field('Display name (optional)','displayName',part.displayName||'','text','placeholder="'+esc(a.name)+'"')+field('Copies on plate','qty',part.qty,'number','step="1"')+field('Scale multiplier','scale',part.scale)+select('Move to plate','move',[...q.plates.map((x,j)=>[x.id,'Plate '+(j+1)+' · '+x.printer.process]),['new','New plate…']],p.id)+'</div></div>'}).join('');
+function partRows(p){ const parts=p.parts.map((part,i)=>{const a=q.assets[part.asset];return '<div class="part" data-part="'+i+'"><div class="row"><strong>'+esc(modelName(part,a))+'</strong>'+button('Remove','delpart','mini')+'</div><small>'+(part.samplePreset?'Ballpark sample · ':'')+(part.displayName?esc(a.name)+' · ':'')+a.dims.map(x=>fmt(x*part.scale)).join(' × ')+' mm · '+fmt(a.triangles)+' triangles</small><div class="fields">'+field('Display name (optional)','displayName',part.displayName||'','text','placeholder="'+esc(a.name)+'"')+field('Copies on plate','qty',part.qty,'number','step="1"')+field('Scale multiplier','scale',part.scale)+select('Move to plate','move',[...q.plates.map((x,j)=>[x.id,'Plate '+(j+1)+' · '+x.printer.process]),['new','New plate…']],p.id)+'</div></div>'}).join('');
 return parts}
 function plateFigures(p){const v=calcPlate(p,q),f=p.printer.process==='FDM';
  const metric=(k,label,unit,rough)=>'<div class="metric"><small>'+label+'</small><strong>'+fmt(v[k])+' '+unit+'</strong>'+badge(p[k+'Review']?'Needs review':p[k]===null?'Ballpark':'Slicer')+field('Slicer override ('+unit+')',k,p[k],'number','placeholder="'+fmt(rough)+' est."')+(p[k+'Review']?button('Confirm reviewed',k+'ok','mini'):'')+'</div>';
@@ -391,6 +391,82 @@ function profileForm(k,copy){const isPrinter=page==='printers',existing=lib[page
  const processHTML=existing&&!copy?'<p class="help">'+esc(o.process)+'</p>':select('Process','process',[['FDM','FDM'],['Resin','Resin']],o.process);
  const fields=(process)=>isPrinter?field('Average printing power (W)','watts',o.watts)+field('Setup time per run (min)','setup',o.setup)+(process==='FDM'?field('Average output (g/hour)','rate',o.rate):field('Layer height (mm)','layer',o.layer)+field('Layer cycle (seconds)','cycle',o.cycle)):field('Material type','type',o.type,'text')+field('Color','color',o.color,'text')+field('Brand / product','brand',o.brand,'text')+field('Package price ($)','price',o.price)+field('Net quantity ('+(process==='FDM'?'g':'mL')+')','size',o.size)+(process==='FDM'?field('Density (g/cm³)','density',o.density):'');
  modal((existing&&!copy?'Edit ':'Add ')+(isPrinter?'printer':'material'),'<div class="fields">'+field('Display name','name',o.name,'text','required')+processHTML+'</div><div class="fields" id="specific">'+fields(o.process)+'</div>',v=>{const profile={...o,...v,id:existing&&!copy?o.id:id()};if(!validProfile(profile,isPrinter))throw Error('Enter a name and positive profile measurements.');if(existing&&!copy)lib[page][lib[page].indexOf(existing)]=profile;else lib[page].push(profile);save();render()});const proc=dialog.querySelector('[data-key="process"]');if(proc)proc.onchange=()=>{Object.assign(o,clone(defaults[page].find(x=>x.process===proc.value)));$('#specific').innerHTML=fields(proc.value)}}
+const ballparkPresets = [
+  {name:'Small Miniature', family:'mini', width:24, height:28, size:'24 mm base, 28 mm tall'},
+  {name:'Medium Miniature', family:'mini', width:40, height:50, size:'40 mm base, 50 mm tall'},
+  {name:'Large Miniature', family:'mini', width:100, height:140, size:'100 mm base, 140 mm tall'},
+  {name:'Small Terrain Piece', family:'terrain', width:50.8, height:25.4, size:'2″ × 2″ × 1″'},
+  {name:'Medium Terrain Piece', family:'terrain', width:101.6, height:50.8, size:'4″ × 4″ × 2″'},
+  {name:'Large Terrain Piece', family:'terrain', width:203.2, height:101.6, size:'8″ × 8″ × 4″'}
+];
+
+function ballparkMesh(preset) {
+  // Closed rings form a mannequin on a round base or a terraced rock outcrop.
+  const mini = preset.family==='mini';
+  const profile = mini
+    ? [[1,0],[1,.06],[.88,.09],[.34,.09],[.27,.33],[.36,.52],[.42,.66],[.19,.74],[.15,.77],[.22,.82],[.24,.89],[.18,.97],[.08,1]]
+    : [[1,0],[.94,.13],[.72,.21],[.68,.52],[.46,.58],[.42,.84],[.22,1]];
+  const angles = mini ? Array.from({length:24},(_,i)=>[Math.cos(i*Math.PI/12),Math.sin(i*Math.PI/12)])
+    : [[1,.31],[.41,1],[-.55,.91],[-1,.47],[-.84,-.66],[-.32,-1],[.56,-.82],[.96,-.37]];
+  const rings=profile.map(([radius,z])=>angles.map(([x,y])=>[
+    x*radius*preset.width/2, y*radius*preset.width/2, z*preset.height
+  ]));
+  const faces=[];
+  for(let i=0;i<angles.length;i++){
+    const next=(i+1)%angles.length;
+    faces.push([[0,0,0],rings[0][next],rings[0][i]]);
+    for(let layer=1;layer<rings.length;layer++){
+      const low=rings[layer-1],high=rings[layer];
+      faces.push([low[i],low[next],high[next]],[low[i],high[next],high[i]]);
+    }
+    const top=rings[rings.length-1];
+    faces.push([[0,0,preset.height],top[i],top[next]]);
+  }
+  const bytes=new ArrayBuffer(84+50*faces.length), view=new DataView(bytes);
+  view.setUint32(80,faces.length,true);
+  faces.forEach((triangle,n)=>triangle.forEach((point,v)=>point.forEach((value,k)=>{
+    view.setFloat32(96+50*n+12*v+4*k,value,true);
+  })));
+  return bytes;
+}
+
+function chooseBallpark() {
+  if(q.finalizedAt)return;
+  const active=current();
+  const plates=q.plates.map((p,i)=>[p.id,'Plate '+(i+1)+' · '+p.printer.name]);
+  const newChoices=['Resin','FDM'].map(process=>['new-'+process,'New '+process+' plate']);
+  const picker=select('Sample model','preset',ballparkPresets.map(p=>[p.name,p.name+' · '+p.size]),ballparkPresets[0].name);
+  const target=select('Build plate','target',[...plates,...newChoices],active?.id||'new-Resin');
+  modal('Add ballpark model','<div class="fields">'+picker+target+field('Copies on plate','copies',1,'number','required')+'</div><p class="help" id="sampleAssumption"></p>',values=>{
+    if(!Number.isSafeInteger(values.copies)||values.copies<1)throw Error('Enter a positive whole number of copies.');
+    const preset=ballparkPresets.find(p=>p.name===values.preset);
+    const bytes=ballparkMesh(preset);
+    const key=id(),asset={...analyze(bytes),name:preset.name+' (sample).stl',data:buffer64(bytes)};
+    let plate=q.plates.find(p=>p.id===values.target);
+    if(!plate){
+      const process=values.target.slice(4);
+      plate=newPlate(lib.printers.find(p=>p.process===process),lib.materials.find(m=>m.process===process));
+      q.plates.push(plate);
+    }
+    invalidate(plate);
+    q.assets[key]=asset;
+    plate.parts.push({asset:key,qty:values.copies,scale:1,displayName:preset.name,samplePreset:preset.name});
+    selected=plate.id;save();render();
+  },'Add to quote');
+  const list=dialog.querySelector('[data-key=preset]'),dest=dialog.querySelector('[data-key=target]');
+  let pickedPlate=!!active;
+  dest.onchange=()=>{pickedPlate=true};
+  function showAssumption(){
+    const preset=ballparkPresets.find(p=>p.name===list.value);
+    const volume=analyze(ballparkMesh(preset)).volume/1000;
+    const mini=preset.family==='mini';
+    dialog.querySelector('#sampleAssumption').textContent='Very rough estimate using '+(mini?'a simplified figure on a round base':'a stepped rock outcrop')+
+      ' with '+fmt(volume)+' cm³ of solid geometry. Your plate settings determine estimated material and time.';
+    if(!pickedPlate)dest.value=mini?'new-Resin':'new-FDM';
+  }
+  list.onchange=showAssumption;showAssumption();
+}
+
 function choosePlate(moveIndex){const from=current();modal('Add build plate','<div class="fields">'+select('Printer','printer',lib.printers.map(o=>[o.id,o.name+' · '+o.process]),lib.printers[0].id)+'<div id="materialChoice"></div></div>',v=>{const p=newPlate(lib.printers.find(x=>x.id===v.printer),lib.materials.find(x=>x.id===v.material));if(moveIndex!==undefined){p.parts.push(...from.parts.splice(moveIndex,1));invalidate(from)}q.plates.push(p);selected=p.id;save();render()},'Add plate');const pr=dialog.querySelector('[data-key="printer"]');const refresh=()=>{const list=lib.materials.filter(x=>x.process===lib.printers.find(x=>x.id===pr.value).process);$('#materialChoice').innerHTML=select('Material','material',list.map(x=>[x.id,x.name]),list[0].id)};pr.onchange=refresh;refresh()}
 function exportQuote(){const portable={...q,assets:Object.fromEntries(Object.entries(q.assets).map(([k,a])=>[k,{name:a.name,data:a.data}]))};const blob=new Blob([JSON.stringify({format:'platework',version:1,quote:portable})],{type:'application/json'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=(q.name||'Quote').replace(/[^\w .-]+/g,'_')+'.platework.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),30000)}
 const buffer64=buf=>{const bytes=new Uint8Array(buf),bits=[];for(let i=0;i<bytes.length;i+=24576)bits.push(btoa(String.fromCharCode(...bytes.subarray(i,i+24576))));return 'data:application/octet-stream;base64,'+bits.join('')};
@@ -412,7 +488,7 @@ function choosePrintLayout(){
  },'Continue to print');
 }
 function printQuote(layout=readPreference('pdfStyle','ink')){if(!q.plates.some(p=>p.parts.length)){say('Add a model before creating a customer PDF');return}renderPrintSheet(layout);window.print()}
-function renderPrintSheet(layout){$('#print').dataset.layout=layout==='branded'?'branded':'ink';const t=totals(q);$('#print').innerHTML='<p>PLATEWORK / PRINT QUOTE</p><h1>'+esc(q.name)+'</h1><p>'+esc(q.person)+' · '+new Date(q.updated).toLocaleDateString()+'</p><table><thead><tr><th>Model</th><th>Material</th><th>Qty</th></tr></thead><tbody>'+q.plates.flatMap(p=>p.parts.map(part=>'<tr><td>'+esc(modelName(part,q.assets[part.asset]))+'</td><td>'+esc(p.material.name)+'</td><td>'+part.qty+'</td></tr>')).join('')+'</tbody></table><p class="total">Quoted total (USD) &nbsp; '+money(t.total)+'</p>'}
+function renderPrintSheet(layout){$('#print').dataset.layout=layout==='branded'?'branded':'ink';const t=totals(q);$('#print').innerHTML='<p>PLATEWORK / PRINT QUOTE</p><h1>'+esc(q.name)+'</h1><p>'+esc(q.person)+' · '+new Date(q.updated).toLocaleDateString()+'</p><table><thead><tr><th>Model</th><th>Material</th><th>Qty</th></tr></thead><tbody>'+q.plates.flatMap(p=>p.parts.map(part=>'<tr><td>'+esc(modelName(part,q.assets[part.asset]))+(part.samplePreset?' (ballpark sample)':'')+'</td><td>'+esc(p.material.name)+'</td><td>'+part.qty+'</td></tr>')).join('')+'</tbody></table><p class="total">Quoted total (USD) &nbsp; '+money(t.total)+'</p>'}
 async function action(b){const a=b.dataset.act,k=b.dataset.id,p=current(),index=Number(b.closest('[data-part]')?.dataset.part);
  switch(a){
  case 'backupWorkspace':await locked(downloadWorkspace);break;
@@ -427,6 +503,7 @@ async function action(b){const a=b.dataset.act,k=b.dataset.id,p=current(),index=
  case 'duplicate':case 'open':await locked(async()=>{const record=await readQuote(k);if(!record)throw Error('Quote unavailable');q=record;if(a==='duplicate'){delete q.finalizedAt;q.id=id();q.date=today();q.name+=' (copy)'}page='editor';selected='';save();render()});break;
  case 'defaults':lib.rates=clone(q.rates);save();say('Default rates updated');break;
  case 'profile':case 'copyprofile':profileForm(k,a==='copyprofile');break;
+ case 'ballpark':chooseBallpark();break;
  case 'addplate':choosePlate();break;
  case 'removeplate':if(confirm('Remove this plate and its models from the quote?')){q.plates.splice(q.plates.indexOf(p),1);prune();save();render()}break;
  case 'delpart':p.parts.splice(index,1);invalidate(p);prune();save();render();break;
