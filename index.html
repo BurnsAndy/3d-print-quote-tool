@@ -93,10 +93,24 @@ const uid=(x)=>typeof x==='string'&&x.length>0;
 const today=()=>new Date().toISOString();
 const defaults={
  materials:[{id:'pla',name:'PLA · Natural',process:'FDM',type:'PLA',color:'Natural',brand:'',price:20,size:1000,density:1.24},{id:'resin',name:'Standard · Grey',process:'Resin',type:'Standard',color:'Grey',brand:'',price:28,size:1000,density:1}],
- printers:[{id:'fdm',name:'FDM printer',process:'FDM',watts:120,rate:12,layer:0.2,cycle:8,setup:5},{id:'sla',name:'Resin printer',process:'Resin',watts:65,rate:12,layer:0.05,cycle:8,setup:5}],
+ printers:[{id:'fdm',name:'FDM printer',process:'FDM',watts:120,rate:12.4992,lineWidth:0.4,headSpeed:35,layer:0.2,cycle:8,setup:5},{id:'sla',name:'Resin printer',process:'Resin',watts:65,rate:12,layer:0.05,cycle:8,setup:5}],
  rates:{electricity:0.16,labor:20,markup:25,heavy:2}};
 function newQuote(lib){return {id:id(),name:'Untitled quote',person:'',date:today(),updated:today(),friend:false,heavy:false,rates:clone(lib.rates),plates:[],assets:{}}}
-function newPlate(printer,material){return {id:id(),printer:clone(printer),material:clone(material),parts:[],labor:10,fill:20,wall:1.2,support:10,hollow:false,usage:null,minutes:null,usageReview:false,minutesReview:false,actualUsage:null,actualMinutes:null,actualLabor:null}}
+function printerForNewRun(profile){
+ const printer=clone(profile);
+ if(printer.process==='FDM' && printer.headSpeed===undefined){
+  // Translate a legacy g/hour profile using nominal PLA density and a 0.4 mm line.
+  printer.lineWidth=0.4;
+  printer.headSpeed=printer.rate/(3.6*1.24*printer.layer*printer.lineWidth);
+ }
+ return printer;
+}
+function fdmMinutes(printer,grams,density){
+ if(printer.headSpeed===undefined)return grams/printer.rate*60;
+ const volumeMM3=grams*1000/density;
+ return volumeMM3/(printer.layer*printer.lineWidth*printer.headSpeed*60);
+}
+function newPlate(printer,material){return {id:id(),printer:printerForNewRun(printer),material:clone(material),parts:[],labor:10,fill:20,wall:1.2,support:10,hollow:false,usage:null,minutes:null,usageReview:false,minutesReview:false,actualUsage:null,actualMinutes:null,actualLabor:null}}
 function invalidate(p){for(const k of ['usage','minutes'])if(p[k]!==null)p[k+'Review']=true}
 function calcPlate(p,q){
  const f=p.printer.process==='FDM',unit=f?'g':'mL';
@@ -108,7 +122,7 @@ function calcPlate(p,q){
  const oneCopy=solid/1000*(f?p.material.density:1)*(1+p.support/100);
  perCopyUsage.push(oneCopy);estimated+=oneCopy*part.qty;
  height=Math.max(height,a.dims[2]*s)}
- const roughTime=p.parts.length?p.printer.setup+(f?estimated/p.printer.rate*60:Math.ceil(height/p.printer.layer)*p.printer.cycle/60):0;
+ const roughTime=p.parts.length?p.printer.setup+(f?fdmMinutes(p.printer,estimated,p.material.density):Math.ceil(height/p.printer.layer)*p.printer.cycle/60):0;
  const usage=p.usage??estimated,minutes=p.minutes??roughTime;
  const labor=p.parts.length?p.labor*(q.heavy?q.rates.heavy:1):0;
  return {unit,estimated,perCopyUsage,roughTime,usage,minutes,labor,material:usage*p.material.price/p.material.size,electric:minutes/60*p.printer.watts/1000*q.rates.electricity,work:labor/60*q.rates.labor}
@@ -147,6 +161,7 @@ function analyze(buffer){
 }
 const validNum=(x,low=0)=>typeof x==='number'&&Number.isFinite(x)&&x>=low;
 function validProfile(o,printer){if(!o||!uid(o.name)||!uid(o.id)||!['FDM','Resin'].includes(o.process))return false;
+ if(printer&&o.process==='FDM'&&(o.headSpeed!==undefined||o.lineWidth!==undefined)&&!(validNum(o.headSpeed,0.000001)&&validNum(o.lineWidth,0.000001)))return false;
  return (printer?['watts','rate','layer','cycle','setup']:['price','size','density']).every(k=>validNum(o[k],['rate','layer','cycle','size','density'].includes(k)?0.000001:0))}
 function validate(q){const fail=()=>{throw Error('Invalid editable quote file')};
  if(!q||!uid(q.id)||typeof q.name!=='string'||typeof q.person!=='string'||typeof q.date!=='string'||typeof q.updated!=='string'||!q.rates||!Object.keys(defaults.rates).every(k=>validNum(q.rates[k]))||!Array.isArray(q.plates)||!q.assets||typeof q.assets!=='object'||Array.isArray(q.assets)||typeof q.friend!=='boolean'||typeof q.heavy!=='boolean')fail();
@@ -397,10 +412,10 @@ function records(){const items=history.filter(h=>(h.person+' '+h.name).toLowerCa
 function library(){
  const printer=page==='printers',label=printer?'printer':'material';
  const rows=lib[page].map(o=>{
-  const metrics=printer?[fmt(o.watts)+' W',o.process==='FDM'?fmt(o.rate)+' g/hour':fmt(o.layer)+' mm/layer']:[money(o.price),fmt(o.size)+(o.process==='FDM'?' g':' mL')];
+  const metrics=printer?[fmt(o.watts)+' W',fmt(o.layer)+' mm/layer'+(o.process==='FDM'?' · '+fmt(printerForNewRun(o).headSpeed)+' mm/s':'')]:[money(o.price),fmt(o.size)+(o.process==='FDM'?' g':' mL')];
   return '<div class="catalogrow"><div class="catalogname"><span class="sample '+(o.process==='FDM'?'fdm':'resin')+'" aria-hidden="true"></span><strong>'+esc(o.name)+'</strong></div><span class="process">'+esc(o.process)+'</span>'+metrics.map(m=>'<span class="value">'+m+'</span>').join('')+'<div class="actions">'+button('Edit','profile','mini','data-id="'+esc(o.id)+'"')+button('Duplicate','copyprofile','mini','data-id="'+esc(o.id)+'"')+'</div></div>';
  }).join('');
- main.innerHTML='<div class="hero"><div><h1>'+(printer?'Printer':'Material')+' Library</h1></div>'+button('+ Add '+label,'profile','primary')+'</div><section class="catalog"><div class="catalogrow labels"><span>Profile</span><span>Process</span><span>'+(printer?'Power':'Price')+'</span><span>'+(printer?'Output / layer':'Quantity')+'</span><span></span></div>'+rows+'</section>'
+ main.innerHTML='<div class="hero"><div><h1>'+(printer?'Printer':'Material')+' Library</h1></div>'+button('+ Add '+label,'profile','primary')+'</div><section class="catalog"><div class="catalogrow labels"><span>Profile</span><span>Process</span><span>'+(printer?'Power':'Price')+'</span><span>'+(printer?'Layer / speed':'Quantity')+'</span><span></span></div>'+rows+'</section>'
 }
 
 function draw(){const c=$('canvas');if(!c)return;const w=c.clientWidth,h=c.clientHeight,dpr=Math.min(devicePixelRatio||1,2);c.width=w*dpr;c.height=h*dpr;const g=c.getContext('2d');g.scale(dpr,dpr);const p=current(),parts=p?.parts||[],items=parts.map(i=>({a:q.assets[i.asset],s:i.scale}));const widths=items.map(o=>Math.max(...o.a.dims.slice(0,2))*o.s),sum=widths.reduce((s,v)=>s+v,0)||1,maxZ=Math.max(1,...items.map(o=>o.a.dims[2]*o.s)),k=Math.min(w*.55/sum,h*.54/(Math.max(sum*.45,maxZ)));const proj=(x,y,z)=>[w/2+(x*Math.cos(angle)-y*Math.sin(angle))*k,h*.62+(x*Math.sin(angle)+y*Math.cos(angle))*.4*k-z*.86*k];
@@ -413,10 +428,11 @@ function draw(){const c=$('canvas');if(!c)return;const w=c.clientWidth,h=c.clien
 function faceLight([a,b,c]){const u=b.map((x,i)=>x-a[i]),v=c.map((x,i)=>x-a[i]);const n=[u[1]*v[2]-u[2]*v[1],u[2]*v[0]-u[0]*v[2],u[0]*v[1]-u[1]*v[0]];return Math.round(48+23*(n[2]-.5*n[0]-.25*n[1])/(Math.hypot(...n)*1.15||1))}
 function modal(title,body,submit,label='Save'){dialog.innerHTML='<form><h2>'+title+'</h2>'+body+'<div class="actions"><button type="submit" class="primary">'+label+'</button><button type="button" id="cancel">Cancel</button></div></form>';dialog.showModal();$('#cancel').onclick=()=>dialog.close();dialog.querySelector('form').onsubmit=e=>{e.preventDefault();try{submit(dialogData());dialog.close()}catch(err){say(err.message)}}}
 function dialogData(){const o={};dialog.querySelectorAll('[data-key]').forEach(i=>o[i.dataset.key]=i.type==='number'?i.valueAsNumber:i.value.trim());return o}
-function profileForm(k,copy){const isPrinter=page==='printers',existing=lib[page].find(a=>a.id===k),o=clone(existing||defaults[page][0]);if(!existing)o.name='';if(copy)o.name+=' copy';
+function profileForm(k,copy){const isPrinter=page==='printers',existing=lib[page].find(a=>a.id===k),o=isPrinter?printerForNewRun(existing||defaults.printers[0]):clone(existing||defaults.materials[0]);if(!existing)o.name='';if(copy)o.name+=' copy';
  const processHTML=existing&&!copy?'<p class="help">'+esc(o.process)+'</p>':select('Process','process',[['FDM','FDM'],['Resin','Resin']],o.process);
- const fields=(process)=>isPrinter?field('Average printing power (W)','watts',o.watts)+field('Setup time per run (min)','setup',o.setup)+(process==='FDM'?field('Average output (g/hour)','rate',o.rate):field('Layer height (mm)','layer',o.layer)+field('Layer cycle (seconds)','cycle',o.cycle)):field('Material type','type',o.type,'text')+field('Color','color',o.color,'text')+field('Brand / product','brand',o.brand,'text')+field('Package price ($)','price',o.price)+field('Net quantity ('+(process==='FDM'?'g':'mL')+')','size',o.size)+(process==='FDM'?field('Density (g/cm³)','density',o.density):'');
- modal((existing&&!copy?'Edit ':'Add ')+(isPrinter?'printer':'material'),'<div class="fields">'+field('Display name','name',o.name,'text','required')+processHTML+'</div><div class="fields" id="specific">'+fields(o.process)+'</div>',v=>{const profile={...o,...v,id:existing&&!copy?o.id:id()};if(!validProfile(profile,isPrinter))throw Error('Enter a name and positive profile measurements.');if(existing&&!copy)lib[page][lib[page].indexOf(existing)]=profile;else lib[page].push(profile);save();render()});const proc=dialog.querySelector('[data-key="process"]');if(proc)proc.onchange=()=>{Object.assign(o,clone(defaults[page].find(x=>x.process===proc.value)));$('#specific').innerHTML=fields(proc.value)}}
+ const fields=(process)=>isPrinter?field('Average printing power (W)','watts',o.watts)+field('Setup time per run (min)','setup',o.setup)+field('Layer height (mm)','layer',o.layer)+(process==='FDM'?field('Extrusion line width (mm)','lineWidth',o.lineWidth)+field('Average print-head speed (mm/s)','headSpeed',o.headSpeed)+ '<p class="help">Use an effective printing speed that allows for travel and slow sections. Use your slicer’s extrusion width.</p>':field('Layer cycle (seconds)','cycle',o.cycle)):field('Material type','type',o.type,'text')+field('Color','color',o.color,'text')+field('Brand / product','brand',o.brand,'text')+field('Package price ($)','price',o.price)+field('Net quantity ('+(process==='FDM'?'g':'mL')+')','size',o.size)+(process==='FDM'?field('Density (g/cm³)','density',o.density):'');
+ modal((existing&&!copy?'Edit ':'Add ')+(isPrinter?'printer':'material'),'<div class="fields">'+field('Display name','name',o.name,'text','required')+processHTML+'</div><div class="fields" id="specific">'+fields(o.process)+'</div>',v=>{const profile={...o,...v,id:existing&&!copy?o.id:id()};if(isPrinter&&profile.process==='FDM')profile.rate=profile.layer*profile.lineWidth*profile.headSpeed*3.6*1.24;
+ if(!validProfile(profile,isPrinter))throw Error('Enter a name and positive profile measurements.');if(existing&&!copy)lib[page][lib[page].indexOf(existing)]=profile;else lib[page].push(profile);save();render()});const proc=dialog.querySelector('[data-key="process"]');if(proc)proc.onchange=()=>{Object.assign(o,clone(defaults[page].find(x=>x.process===proc.value)));$('#specific').innerHTML=fields(proc.value)}}
 const ballparkPresets = [
   {name:'Small Miniature', family:'mini', width:24, height:28, size:'24 mm base, 28 mm tall'},
   {name:'Medium Miniature', family:'mini', width:40, height:50, size:'40 mm base, 50 mm tall'},
@@ -534,7 +550,7 @@ async function action(b){const a=b.dataset.act,k=b.dataset.id,p=current(),index=
  case 'removeplate':if(confirm('Remove this plate and its models from the quote?')){q.plates.splice(q.plates.indexOf(p),1);prune();save();render()}break;
  case 'delpart':p.parts.splice(index,1);invalidate(p);prune();save();render();break;
  case 'minutesok':case 'usageok':p[a.slice(0,-2)+'Review']=false;save();render();break;
- case 'refreshProfiles':{const n=lib.printers.find(x=>x.id===p.printer.id),m=lib.materials.find(x=>x.id===p.material.id);if(n){if(['rate','layer','cycle','setup'].some(k=>n[k]!==p.printer[k])&&p.minutes!==null)p.minutesReview=true;p.printer=clone(n)}if(m){if(m.density!==p.material.density)invalidate(p);p.material=clone(m)}save();render();say('Applied current library settings');break}
+ case 'refreshProfiles':{const n=lib.printers.find(x=>x.id===p.printer.id),m=lib.materials.find(x=>x.id===p.material.id);if(n){const next=printerForNewRun(n);if(['rate','layer','lineWidth','headSpeed','cycle','setup'].some(k=>next[k]!==p.printer[k])&&p.minutes!==null)p.minutesReview=true;p.printer=next}if(m){if(m.density!==p.material.density)invalidate(p);p.material=clone(m)}save();render();say('Applied current library settings');break}
  }}
 function prune(){const used=new Set(q.plates.flatMap(p=>p.parts.map(i=>i.asset)));for(const k of Object.keys(q.assets))if(!used.has(k))delete q.assets[k]}
 document.addEventListener('click',e=>{if(dialog.open||busy)return;const n=e.target.closest('[data-nav]');if(n){page=n.dataset.nav;render();return}const b=e.target.closest('[data-act]');if(b)action(b).catch(x=>say(x.message))});
@@ -552,7 +568,7 @@ function change(el){const k=el.dataset.key;if(!k||!main.contains(el))return;
  if(k==='displayName'){p.parts[index].displayName=v.trim()}
  else if(['name','person','heavy','friend'].includes(k))q[k]=v;
  else if(['electricity','laborRate','markup','heavyRate'].includes(k)){if(k==='heavyRate'&&v<1){say('Use a multiplier of at least 1');render();return}q.rates[k==='heavyRate'?'heavy':k==='laborRate'?'labor':k]=v}
- else if(k==='printer'||k==='material'){const o=lib[k==='printer'?'printers':'materials'].find(x=>x.id===v);if(!o)return;p[k]=clone(o);invalidate(p)}
+ else if(k==='printer'||k==='material'){const o=lib[k==='printer'?'printers':'materials'].find(x=>x.id===v);if(!o)return;p[k]=k==='printer'?printerForNewRun(o):clone(o);invalidate(p)}
  else if(k==='move'){if(v==='new'){render();choosePlate(index);return}const dest=q.plates.find(x=>x.id===v);dest.parts.push(...p.parts.splice(index,1));invalidate(p);invalidate(dest);selected=v}
  else if(k==='qty'||k==='scale'){if(k==='qty'&&(!Number.isSafeInteger(v)||v<1)||k==='scale'&&v<.000001){say('Enter a positive '+(k==='qty'?'whole quantity':'scale'));render();return}p.parts[index][k]=v;invalidate(p)}
  else if(nullable.includes(k)){p[k]=v;if(k==='usage'||k==='minutes')p[k+'Review']=false}
